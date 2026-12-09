@@ -1,0 +1,2147 @@
+﻿ИСХОДНЫЙ КОД ПРОЕКТА passgen (генератор паролей)
+Киселева Евгения, группа ИБ-2512
+
+Файлов: 20
+
+Содержание:
+ 1. build.gradle
+ 2. settings.gradle
+ 3. src/main/resources/log4j2.xml
+ 4. src/main/java/ru/sut/passgen/Main.java
+ 5. src/main/java/ru/sut/passgen/bench/BenchmarkResult.java
+ 6. src/main/java/ru/sut/passgen/bench/BenchmarkRunner.java
+ 7. src/main/java/ru/sut/passgen/bench/ComplexityLevel.java
+ 8. src/main/java/ru/sut/passgen/cli/CommandLineApp.java
+ 9. src/main/java/ru/sut/passgen/core/CharacterSets.java
+10. src/main/java/ru/sut/passgen/core/InvalidConfigException.java
+11. src/main/java/ru/sut/passgen/core/Language.java
+12. src/main/java/ru/sut/passgen/core/PasswordAnalyzer.java
+13. src/main/java/ru/sut/passgen/core/PasswordConfig.java
+14. src/main/java/ru/sut/passgen/core/PasswordGenerator.java
+15. src/main/java/ru/sut/passgen/gui/PasswordApp.java
+16. src/test/java/ru/sut/passgen/bench/BenchmarkRunnerTest.java
+17. src/test/java/ru/sut/passgen/cli/CommandLineAppTest.java
+18. src/test/java/ru/sut/passgen/core/PasswordAnalyzerTest.java
+19. src/test/java/ru/sut/passgen/core/PasswordConfigTest.java
+20. src/test/java/ru/sut/passgen/core/PasswordGeneratorTest.java
+
+
+==========================================================================================
+ФАЙЛ: build.gradle
+==========================================================================================
+plugins {
+    id 'java'
+    id 'application'
+    id 'org.openjfx.javafxplugin' version '0.1.0'
+}
+
+group = 'ru.sut'
+version = '1.0'
+
+repositories {
+    mavenCentral()
+}
+
+javafx {
+    version = '21.0.2'
+    modules = ['javafx.controls']
+}
+
+dependencies {
+    implementation 'org.apache.logging.log4j:log4j-api:2.23.1'
+    implementation 'org.apache.logging.log4j:log4j-core:2.23.1'
+
+    testImplementation platform('org.junit:junit-bom:5.10.2')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+application {
+    mainClass = 'ru.sut.passgen.Main'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 17
+}
+
+test {
+    useJUnitPlatform()
+    testLogging {
+        events 'passed', 'failed', 'skipped'
+    }
+}
+
+javadoc {
+    options.encoding = 'UTF-8'
+    options.charSet = 'UTF-8'
+    options.addStringOption('Xdoclint:none', '-quiet')
+    options.memberLevel = JavadocMemberLevel.PRIVATE
+}
+
+// Исполняемый jar со всеми зависимостями: java -jar build/libs/passgen-1.0.jar
+jar {
+    archiveFileName = "passgen-${version}.jar"
+    manifest {
+        attributes 'Main-Class': 'ru.sut.passgen.Main',
+                   'Multi-Release': 'true'
+    }
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    from {
+        configurations.runtimeClasspath.collect { it.isDirectory() ? it : zipTree(it) }
+    }
+    exclude 'META-INF/*.SF', 'META-INF/*.DSA', 'META-INF/*.RSA', 'module-info.class'
+}
+
+
+==========================================================================================
+ФАЙЛ: settings.gradle
+==========================================================================================
+rootProject.name = 'passgen'
+
+
+==========================================================================================
+ФАЙЛ: src/main/resources/log4j2.xml
+==========================================================================================
+<?xml version="1.0" encoding="UTF-8"?>
+<Configuration status="WARN">
+    <Properties>
+        <Property name="pattern">%d{HH:mm:ss.SSS} [%t] %-5level %logger{1} - %msg%n</Property>
+    </Properties>
+    <Appenders>
+        <Console name="Console" target="SYSTEM_ERR">
+            <PatternLayout pattern="${pattern}"/>
+        </Console>
+        <File name="File" fileName="logs/passgen.log" append="true">
+            <PatternLayout pattern="%d{yyyy-MM-dd HH:mm:ss.SSS} [%t] %-5level %logger{1} - %msg%n" charset="UTF-8"/>
+        </File>
+    </Appenders>
+    <Loggers>
+        <Root level="info">
+            <AppenderRef ref="Console"/>
+            <AppenderRef ref="File"/>
+        </Root>
+    </Loggers>
+</Configuration>
+
+
+==========================================================================================
+ФАЙЛ: src/main/java/ru/sut/passgen/Main.java
+==========================================================================================
+package ru.sut.passgen;
+
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
+import ru.sut.passgen.cli.CommandLineApp;
+import ru.sut.passgen.gui.PasswordApp;
+
+/**
+ * Точка входа приложения. Без аргументов (или с командой {@code gui}) запускается
+ * графический интерфейс JavaFX, иначе выполняется консольная команда.
+ */
+public final class Main {
+
+    private static final Logger LOG = LogManager.getLogger(Main.class);
+
+    /** Запрещает создание экземпляров: класс содержит только точку входа. */
+    private Main() {
+    }
+
+    /**
+     * Запускает приложение.
+     *
+     * @param args аргументы командной строки
+     */
+    public static void main(String[] args) {
+        LOG.info("Приложение запущено, аргументов: {}", args.length);
+        if (args.length == 0 || "gui".equals(args[0])) {
+            try {
+                PasswordApp.launchApp(args);
+            } catch (LinkageError | RuntimeException e) {
+                LOG.error("Не удалось запустить графический интерфейс", e);
+                System.err.println("Графический интерфейс недоступен: " + e);
+                System.err.println("Используйте консольный режим: java -jar passgen.jar help");
+                System.exit(CommandLineApp.EXIT_UNEXPECTED);
+            }
+            return;
+        }
+        int code = new CommandLineApp(System.out, System.err).run(args);
+        LOG.info("Приложение завершено с кодом {}", code);
+        System.exit(code);
+    }
+}
+
+
+==========================================================================================
+ФАЙЛ: src/main/java/ru/sut/passgen/bench/BenchmarkResult.java
+==========================================================================================
+package ru.sut.passgen.bench;
+
+/**
+ * Результат замера времени генерации для одной пары «уровень сложности — длина».
+ */
+public class BenchmarkResult {
+
+    private final ComplexityLevel level;
+    private final int length;
+    private final double avgMillis;
+    private final double minMillis;
+    private final double maxMillis;
+
+    /**
+     * Создаёт результат замера.
+     *
+     * @param level     уровень сложности
+     * @param length    длина пароля
+     * @param avgMillis среднее время генерации, мс
+     * @param minMillis минимальное время генерации, мс
+     * @param maxMillis максимальное время генерации, мс
+     */
+    public BenchmarkResult(ComplexityLevel level, int length, double avgMillis, double minMillis, double maxMillis) {
+        this.level = level;
+        this.length = length;
+        this.avgMillis = avgMillis;
+        this.minMillis = minMillis;
+        this.maxMillis = maxMillis;
+    }
+
+    /** @return уровень сложности */
+    public ComplexityLevel level() {
+        return level;
+    }
+
+    /** @return длина пароля */
+    public int length() {
+        return length;
+    }
+
+    /** @return среднее время генерации, мс */
+    public double avgMillis() {
+        return avgMillis;
+    }
+
+    /** @return минимальное время генерации, мс */
+    public double minMillis() {
+        return minMillis;
+    }
+
+    /** @return максимальное время генерации, мс */
+    public double maxMillis() {
+        return maxMillis;
+    }
+}
+
+
+==========================================================================================
+ФАЙЛ: src/main/java/ru/sut/passgen/bench/BenchmarkRunner.java
+==========================================================================================
+package ru.sut.passgen.bench;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
+import ru.sut.passgen.core.PasswordConfig;
+import ru.sut.passgen.core.PasswordGenerator;
+
+/**
+ * Замер времени генерации паролей разной длины и сложности.
+ */
+public class BenchmarkRunner {
+
+    /** Длины паролей по умолчанию: от 10 тысяч до 1 миллиона символов. */
+    public static final List<Integer> DEFAULT_LENGTHS =
+            List.of(10_000, 50_000, 100_000, 250_000, 500_000, 750_000, 1_000_000);
+
+    private static final Logger LOG = LogManager.getLogger(BenchmarkRunner.class);
+    private static final double NANOS_IN_MILLI = 1_000_000.0;
+    private static final int WARM_UP_RUNS = 20;
+
+    private final PasswordGenerator generator;
+    private final int repeats;
+
+    /**
+     * Создаёт запускатель замеров.
+     *
+     * @param generator генератор паролей
+     * @param repeats   число повторов для усреднения (не меньше 1)
+     */
+    public BenchmarkRunner(PasswordGenerator generator, int repeats) {
+        if (repeats < 1) {
+            throw new IllegalArgumentException("Число повторов должно быть не меньше 1");
+        }
+        this.generator = generator;
+        this.repeats = repeats;
+    }
+
+    /**
+     * Выполняет замеры для всех уровней сложности и заданных длин.
+     *
+     * @param lengths список длин паролей
+     * @return результаты замеров
+     */
+    public List<BenchmarkResult> run(List<Integer> lengths) {
+        LOG.info("Запуск замеров: длин {}, повторов {}", lengths.size(), repeats);
+        warmUp();
+        List<BenchmarkResult> results = new ArrayList<>();
+        for (ComplexityLevel level : ComplexityLevel.values()) {
+            for (int length : lengths) {
+                results.add(measure(level, length));
+            }
+        }
+        LOG.info("Замеры завершены: получено результатов {}", results.size());
+        return results;
+    }
+
+    /**
+     * Измеряет время генерации для одной пары (сложность, длина).
+     *
+     * @param level  уровень сложности
+     * @param length длина пароля
+     * @return результат замера
+     */
+    public BenchmarkResult measure(ComplexityLevel level, int length) {
+        PasswordConfig config = level.configFor(length);
+        double[] millis = new double[repeats];
+        for (int i = 0; i < repeats; i++) {
+            millis[i] = timeOnce(config);
+        }
+        double avg = Arrays.stream(millis).average().orElse(0);
+        double min = Arrays.stream(millis).min().orElse(0);
+        double max = Arrays.stream(millis).max().orElse(0);
+        LOG.debug("{} / {} символов: {} мс", level, length, avg);
+        return new BenchmarkResult(level, length, avg, min, max);
+    }
+
+    /**
+     * Измеряет время одной генерации.
+     *
+     * @param config параметры генерации
+     * @return время в миллисекундах
+     */
+    private double timeOnce(PasswordConfig config) {
+        long start = System.nanoTime();
+        generator.generate(config);
+        return (System.nanoTime() - start) / NANOS_IN_MILLI;
+    }
+
+    /** Выполняет несколько генераций для прогрева JIT-компилятора. */
+    private void warmUp() {
+        PasswordConfig config = ComplexityLevel.HIGH.configFor(10_000);
+        for (int i = 0; i < WARM_UP_RUNS; i++) {
+            generator.generate(config);
+        }
+    }
+
+    /**
+     * Форматирует результаты в текстовую таблицу: строки — длины, столбцы — уровни сложности.
+     *
+     * @param results результаты замеров
+     * @return таблица в виде строки
+     */
+    public static String formatTable(List<BenchmarkResult> results) {
+        List<Integer> lengths = results.stream().map(BenchmarkResult::length).distinct().sorted().toList();
+        StringBuilder sb = new StringBuilder();
+        sb.append(String.format("%-12s", "Длина"));
+        for (ComplexityLevel level : ComplexityLevel.values()) {
+            sb.append(String.format("%18s", level.getTitle() + ", мс"));
+        }
+        sb.append(System.lineSeparator());
+        for (int length : lengths) {
+            sb.append(String.format("%-12d", length));
+            for (ComplexityLevel level : ComplexityLevel.values()) {
+                sb.append(String.format("%18.2f", findAverage(results, level, length)));
+            }
+            sb.append(System.lineSeparator());
+        }
+        return sb.toString();
+    }
+
+    /**
+     * Находит среднее время для заданной пары (сложность, длина).
+     *
+     * @param results результаты замеров
+     * @param level   уровень сложности
+     * @param length  длина пароля
+     * @return среднее время в мс или {@code NaN}, если результата нет
+     */
+    private static double findAverage(List<BenchmarkResult> results, ComplexityLevel level, int length) {
+        return results.stream()
+                .filter(r -> r.level() == level && r.length() == length)
+                .mapToDouble(BenchmarkResult::avgMillis)
+                .findFirst()
+                .orElse(Double.NaN);
+    }
+
+    /**
+     * Форматирует результаты в CSV (разделитель — точка с запятой).
+     *
+     * @param results результаты замеров
+     * @return CSV-текст
+     */
+    public static String toCsv(List<BenchmarkResult> results) {
+        StringBuilder sb = new StringBuilder("level;length;avg_ms;min_ms;max_ms");
+        sb.append(System.lineSeparator());
+        for (BenchmarkResult r : results) {
+            String line = String.format("%s;%d;%.3f;%.3f;%.3f", r.level(), r.length(),
+                    r.avgMillis(), r.minMillis(), r.maxMillis());
+            sb.append(line.replace(',', '.')).append(System.lineSeparator());
+        }
+        return sb.toString();
+    }
+}
+
+
+==========================================================================================
+ФАЙЛ: src/main/java/ru/sut/passgen/bench/ComplexityLevel.java
+==========================================================================================
+package ru.sut.passgen.bench;
+
+import ru.sut.passgen.core.Language;
+import ru.sut.passgen.core.PasswordConfig;
+
+/**
+ * Уровни сложности пароля, используемые при замере времени генерации.
+ */
+public enum ComplexityLevel {
+    /** Только строчные английские буквы. */
+    LOW("Низкая"),
+    /** Английские буквы обоих регистров и цифры. */
+    MEDIUM("Средняя"),
+    /** Два языка, оба регистра, цифры и специальные символы. */
+    HIGH("Высокая"),
+    /** Три языка, оба регистра, спецсимволы и все цифры обязательны. */
+    MAXIMUM("Максимальная");
+
+    private final String title;
+
+    ComplexityLevel(String title) {
+        this.title = title;
+    }
+
+    /**
+     * Возвращает название уровня.
+     *
+     * @return название уровня сложности
+     */
+    public String getTitle() {
+        return title;
+    }
+
+    /**
+     * Создаёт параметры генерации для данного уровня сложности.
+     *
+     * @param length длина пароля
+     * @return параметры генерации
+     */
+    public PasswordConfig configFor(int length) {
+        PasswordConfig.Builder b = PasswordConfig.builder().length(length).language(Language.ENGLISH);
+        if (this == MEDIUM) {
+            b.uppercase(true).digits(true);
+        } else if (this == HIGH) {
+            b.language(Language.RUSSIAN).uppercase(true).digits(true).special(true);
+        } else if (this == MAXIMUM) {
+            b.language(Language.RUSSIAN).language(Language.GREEK)
+                    .uppercase(true).special(true).requiredDigits("0123456789");
+        }
+        return b.build();
+    }
+}
+
+
+==========================================================================================
+ФАЙЛ: src/main/java/ru/sut/passgen/cli/CommandLineApp.java
+==========================================================================================
+package ru.sut.passgen.cli;
+
+import java.io.IOException;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
+import ru.sut.passgen.bench.BenchmarkResult;
+import ru.sut.passgen.bench.BenchmarkRunner;
+import ru.sut.passgen.core.InvalidConfigException;
+import ru.sut.passgen.core.Language;
+import ru.sut.passgen.core.PasswordAnalyzer;
+import ru.sut.passgen.core.PasswordConfig;
+import ru.sut.passgen.core.PasswordGenerator;
+
+/**
+ * Консольный интерфейс приложения: команды {@code generate}, {@code bench} и {@code help}.
+ * Все ошибки обрабатываются и превращаются в код возврата, аварийных завершений нет.
+ */
+public class CommandLineApp {
+
+    /** Код возврата: успех. */
+    public static final int EXIT_OK = 0;
+    /** Код возврата: некорректные аргументы или параметры. */
+    public static final int EXIT_USAGE = 1;
+    /** Код возврата: ошибка ввода-вывода. */
+    public static final int EXIT_IO = 2;
+    /** Код возврата: непредвиденная ошибка. */
+    public static final int EXIT_UNEXPECTED = 3;
+
+    private static final Logger LOG = LogManager.getLogger(CommandLineApp.class);
+    private static final int PREVIEW_LENGTH = 100;
+    private static final String HELP_TEXT = """
+            Генератор паролей. Использование: java -jar passgen.jar <команда> [опции]
+
+            Команды:
+              generate   сгенерировать пароль(и)
+              bench      замерить время генерации (10 тыс. - 1 млн символов)
+              help       справка
+              (без аргументов или gui - графический интерфейс)
+
+            Опции generate:
+              --length N            длина пароля (по умолчанию 12)
+              --languages EN,RU,GR  языки (по умолчанию EN)
+              --no-lower            не использовать строчные буквы
+              --upper               использовать прописные буквы
+              --special             использовать специальные символы
+              --digits              использовать цифры
+              --require-digits 37   цифры, обязательные в пароле
+              --count K             количество паролей (по умолчанию 1)
+              --out файл            записать пароли в файл
+              --stats               вывести статистику пароля
+
+            Опции bench: --lengths 10000,100000  --repeats 5  --csv файл
+            """;
+
+    private final PrintStream out;
+    private final PrintStream err;
+
+    /**
+     * Создаёт консольное приложение.
+     *
+     * @param out поток обычного вывода
+     * @param err поток вывода ошибок
+     */
+    public CommandLineApp(PrintStream out, PrintStream err) {
+        this.out = out;
+        this.err = err;
+    }
+
+    /**
+     * Выполняет команду.
+     *
+     * @param args аргументы командной строки
+     * @return код возврата процесса
+     */
+    public int run(String[] args) {
+        try {
+            return execute(args);
+        } catch (InvalidConfigException e) {
+            LOG.warn("Некорректные параметры: {}", e.getMessage());
+            err.println("Ошибка параметров: " + e.getMessage());
+            return EXIT_USAGE;
+        } catch (InvalidPathException e) {
+            LOG.warn("Некорректный путь к файлу: {}", e.getMessage());
+            err.println("Некорректный путь к файлу: " + e.getInput());
+            return EXIT_USAGE;
+        } catch (IOException e) {
+            LOG.error("Ошибка ввода-вывода", e);
+            err.println("Ошибка ввода-вывода: " + e.getMessage());
+            return EXIT_IO;
+        } catch (RuntimeException e) {
+            LOG.error("Непредвиденная ошибка", e);
+            err.println("Непредвиденная ошибка: " + e);
+            return EXIT_UNEXPECTED;
+        }
+    }
+
+    /**
+     * Выбирает и выполняет команду по первому аргументу.
+     *
+     * @param args аргументы командной строки
+     * @return код возврата процесса
+     * @throws IOException если не удалось записать файл
+     */
+    private int execute(String[] args) throws IOException {
+        if (args.length == 0) {
+            return showHelp(EXIT_OK);
+        }
+        Map<String, String> options = parseOptions(Arrays.copyOfRange(args, 1, args.length));
+        String command = args[0];
+        if (command.equals("generate")) {
+            return generate(options);
+        }
+        if (command.equals("bench")) {
+            return bench(options);
+        }
+        if (command.equals("help") || command.equals("--help") || command.equals("-h")) {
+            return showHelp(EXIT_OK);
+        }
+        err.println("Неизвестная команда: " + command);
+        return showHelp(EXIT_USAGE);
+    }
+
+    /**
+     * Печатает справку и возвращает заданный код.
+     *
+     * @param code код возврата
+     * @return переданный код возврата
+     */
+    private int showHelp(int code) {
+        out.println(HELP_TEXT);
+        return code;
+    }
+
+    /**
+     * Выполняет команду {@code generate}: создаёт пароли и выводит их или сохраняет в файл.
+     *
+     * @param o разобранные опции командной строки
+     * @return код возврата процесса
+     * @throws IOException если не удалось записать файл
+     */
+    private int generate(Map<String, String> o) throws IOException {
+        int count = parseInt(o.getOrDefault("count", "1"), "count");
+        if (count < 1 || count > 10_000) {
+            throw new InvalidConfigException("Параметр --count должен быть в диапазоне 1..10000");
+        }
+        PasswordConfig config = buildConfig(o);
+        LOG.info("Генерация: {} паролей, параметры {}", count, config);
+        PasswordGenerator generator = new PasswordGenerator();
+        List<String> passwords = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            passwords.add(generator.generate(config));
+        }
+
+        if (o.containsKey("out")) {
+            Path path = Path.of(o.get("out"));
+            Files.write(path, passwords, StandardCharsets.UTF_8);
+            out.println("Сохранено паролей: " + count + " -> " + path.toAbsolutePath());
+            LOG.info("Пароли сохранены в файл {}", path.toAbsolutePath());
+        } else {
+            for (String password : passwords) {
+                out.println(preview(password));
+            }
+        }
+        if (o.containsKey("stats")) {
+            printStats(config, passwords.get(0));
+        }
+        return EXIT_OK;
+    }
+
+    /**
+     * Выполняет команду {@code bench}: замеряет время генерации и печатает таблицу.
+     *
+     * @param o разобранные опции командной строки
+     * @return код возврата процесса
+     * @throws IOException если не удалось записать CSV-файл
+     */
+    private int bench(Map<String, String> o) throws IOException {
+        List<Integer> lengths = BenchmarkRunner.DEFAULT_LENGTHS;
+        if (o.containsKey("lengths")) {
+            lengths = new ArrayList<>();
+            for (String part : o.get("lengths").split(",")) {
+                lengths.add(parseInt(part, "lengths"));
+            }
+        }
+        int repeats = parseInt(o.getOrDefault("repeats", "5"), "repeats");
+        BenchmarkRunner runner = new BenchmarkRunner(new PasswordGenerator(), repeats);
+        out.println("Замер времени генерации (повторов на точку: " + repeats + ")");
+        List<BenchmarkResult> results = runner.run(lengths);
+        out.print(BenchmarkRunner.formatTable(results));
+        if (o.containsKey("csv")) {
+            Path path = Path.of(o.get("csv"));
+            Files.writeString(path, BenchmarkRunner.toCsv(results), StandardCharsets.UTF_8);
+            out.println("CSV сохранён: " + path.toAbsolutePath());
+        }
+        return EXIT_OK;
+    }
+
+    /**
+     * Строит параметры генерации по опциям командной строки.
+     *
+     * @param o разобранные опции
+     * @return проверенные параметры генерации
+     */
+    private PasswordConfig buildConfig(Map<String, String> o) {
+        PasswordConfig.Builder b = PasswordConfig.builder()
+                .length(parseInt(o.getOrDefault("length", "12"), "length"))
+                .lowercase(!o.containsKey("no-lower"))
+                .uppercase(o.containsKey("upper"))
+                .special(o.containsKey("special"))
+                .digits(o.containsKey("digits"))
+                .requiredDigits(o.get("require-digits"));
+        for (String code : o.getOrDefault("languages", "EN").split(",")) {
+            b.language(Language.parse(code));
+        }
+        return b.build();
+    }
+
+    /**
+     * Печатает статистику состава пароля и оценку энтропии.
+     *
+     * @param config   параметры генерации
+     * @param password проанализированный пароль
+     */
+    private void printStats(PasswordConfig config, String password) {
+        PasswordAnalyzer.Stats s = PasswordAnalyzer.analyze(password);
+        out.println("--- Статистика первого пароля ---");
+        out.println("Длина: " + s.length() + ", строчных: " + s.lowercase() + ", прописных: " + s.uppercase()
+                + ", цифр: " + s.digits() + ", спецсимволов: " + s.special());
+        out.println("Языков в конфигурации: " + config.getLanguageCount());
+        double bits = PasswordAnalyzer.entropyBits(PasswordGenerator.alphabet(config).length, config.getLength());
+        out.printf("Размер алфавита: %d, оценка энтропии: %.1f бит%n",
+                PasswordGenerator.alphabet(config).length, bits);
+        out.println("Соответствие параметрам: " + (PasswordAnalyzer.satisfies(config, password) ? "да" : "НЕТ"));
+    }
+
+    /**
+     * Укорачивает слишком длинный пароль для вывода на экран.
+     *
+     * @param password пароль
+     * @return пароль целиком или его начало с пояснением
+     */
+    private String preview(String password) {
+        if (password.length() <= PREVIEW_LENGTH) {
+            return password;
+        }
+        return password.substring(0, PREVIEW_LENGTH) + "... (показаны первые " + PREVIEW_LENGTH
+                + " из " + password.length() + " символов, используйте --out)";
+    }
+
+    /**
+     * Преобразует строку в число, заменяя ошибку формата понятным исключением.
+     *
+     * @param value значение опции
+     * @param name  имя опции для сообщения об ошибке
+     * @return целое число
+     * @throws InvalidConfigException если значение не является целым числом
+     */
+    private static int parseInt(String value, String name) {
+        try {
+            return Integer.parseInt(value.trim());
+        } catch (NumberFormatException e) {
+            throw new InvalidConfigException("Параметр --" + name + " должен быть целым числом, получено: " + value);
+        }
+    }
+
+    /**
+     * Разбирает опции вида {@code --key value} и {@code --flag}.
+     *
+     * @param tokens аргументы после имени команды
+     * @return отображение «ключ — значение»; у флагов значение {@code "true"}
+     */
+    static Map<String, String> parseOptions(String[] tokens) {
+        Map<String, String> result = new HashMap<>();
+        int i = 0;
+        while (i < tokens.length) {
+            String token = tokens[i];
+            if (!token.startsWith("--")) {
+                throw new InvalidConfigException("Неожиданный аргумент: " + token);
+            }
+            String key = token.substring(2);
+            boolean hasValue = i + 1 < tokens.length && !tokens[i + 1].startsWith("--");
+            result.put(key, hasValue ? tokens[i + 1] : "true");
+            i += hasValue ? 2 : 1;
+        }
+        return result;
+    }
+}
+
+
+==========================================================================================
+ФАЙЛ: src/main/java/ru/sut/passgen/core/CharacterSets.java
+==========================================================================================
+package ru.sut.passgen.core;
+
+/**
+ * Константы наборов символов, не зависящих от языка: цифры и специальные символы.
+ */
+public final class CharacterSets {
+
+    /** Десятичные цифры. */
+    public static final String DIGITS = "0123456789";
+
+    /** Специальные символы. */
+    public static final String SPECIAL = "!@#$%^&*()-_=+[]{};:,.<>?/|~";
+
+    /** Запрещает создание экземпляров: класс содержит только константы. */
+    private CharacterSets() {
+    }
+}
+
+
+==========================================================================================
+ФАЙЛ: src/main/java/ru/sut/passgen/core/InvalidConfigException.java
+==========================================================================================
+package ru.sut.passgen.core;
+
+/**
+ * Исключение, сигнализирующее о некорректных параметрах генерации пароля.
+ */
+public class InvalidConfigException extends IllegalArgumentException {
+
+    private static final long serialVersionUID = 1L;
+
+    /**
+     * Создаёт исключение с описанием ошибки.
+     *
+     * @param message описание ошибки
+     */
+    public InvalidConfigException(String message) {
+        super(message);
+    }
+}
+
+
+==========================================================================================
+ФАЙЛ: src/main/java/ru/sut/passgen/core/Language.java
+==========================================================================================
+package ru.sut.passgen.core;
+
+/**
+ * Поддерживаемые языки (алфавиты), символы которых могут входить в пароль.
+ * Для каждого языка хранятся строчные и прописные буквы.
+ */
+public enum Language {
+    /** Английский алфавит. */
+    ENGLISH("Английский", "abcdefghijklmnopqrstuvwxyz", "ABCDEFGHIJKLMNOPQRSTUVWXYZ"),
+    /** Русский алфавит. */
+    RUSSIAN("Русский", "абвгдеёжзийклмнопрстуфхцчшщъыьэюя", "АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ"),
+    /** Греческий алфавит. */
+    GREEK("Греческий", "αβγδεζηθικλμνξοπρστυφχψω", "ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩ");
+
+    private final String title;
+    private final char[] lower;
+    private final char[] upper;
+
+    Language(String title, String lower, String upper) {
+        this.title = title;
+        this.lower = lower.toCharArray();
+        this.upper = upper.toCharArray();
+    }
+
+    /**
+     * Возвращает название языка для отображения пользователю.
+     *
+     * @return название языка
+     */
+    public String getTitle() {
+        return title;
+    }
+
+    /**
+     * Возвращает копию массива строчных букв алфавита.
+     *
+     * @return строчные буквы
+     */
+    public char[] lowerCase() {
+        return lower.clone();
+    }
+
+    /**
+     * Возвращает копию массива прописных букв алфавита.
+     *
+     * @return прописные буквы
+     */
+    public char[] upperCase() {
+        return upper.clone();
+    }
+
+    /**
+     * Проверяет, принадлежит ли символ алфавиту языка (в любом регистре).
+     *
+     * @param c проверяемый символ
+     * @return {@code true}, если символ входит в алфавит
+     */
+    public boolean containsLetter(char c) {
+        return new String(lower).indexOf(c) >= 0 || new String(upper).indexOf(c) >= 0;
+    }
+
+    /**
+     * Находит язык по коду или названию (без учёта регистра).
+     * Допустимы полные имена (ENGLISH) и короткие коды (EN, RU, GR).
+     *
+     * @param value строка с кодом языка
+     * @return найденный язык
+     * @throws InvalidConfigException если язык не распознан
+     */
+    public static Language parse(String value) {
+        if (value == null) {
+            throw new InvalidConfigException("Код языка не задан");
+        }
+        String v = value.trim().toUpperCase();
+        if (v.equals("EN") || v.equals("ENGLISH")) {
+            return ENGLISH;
+        }
+        if (v.equals("RU") || v.equals("RUSSIAN")) {
+            return RUSSIAN;
+        }
+        if (v.equals("GR") || v.equals("EL") || v.equals("GREEK")) {
+            return GREEK;
+        }
+        throw new InvalidConfigException("Неизвестный язык: " + value);
+    }
+}
+
+
+==========================================================================================
+ФАЙЛ: src/main/java/ru/sut/passgen/core/PasswordAnalyzer.java
+==========================================================================================
+package ru.sut.passgen.core;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * Анализатор паролей: подсчитывает состав пароля и проверяет его соответствие параметрам.
+ * Пароли никогда не записываются в журнал — анализатор работает только со статистикой.
+ */
+public final class PasswordAnalyzer {
+
+    /** Запрещает создание экземпляров: класс содержит только статические методы. */
+    private PasswordAnalyzer() {
+    }
+
+    /** Статистика состава пароля. */
+    public static class Stats {
+
+        private final int length;
+        private final long lowercase;
+        private final long uppercase;
+        private final long digits;
+        private final long special;
+        private final Set<Language> languagesFound;
+        private final Set<Character> digitsFound;
+
+        /**
+         * Создаёт статистику.
+         *
+         * @param length         длина
+         * @param lowercase      число строчных букв
+         * @param uppercase      число прописных букв
+         * @param digits         число цифр
+         * @param special        число специальных символов
+         * @param languagesFound языки, буквы которых встретились
+         * @param digitsFound    различные цифры, встретившиеся в пароле
+         */
+        public Stats(int length, long lowercase, long uppercase, long digits, long special,
+                     Set<Language> languagesFound, Set<Character> digitsFound) {
+            this.length = length;
+            this.lowercase = lowercase;
+            this.uppercase = uppercase;
+            this.digits = digits;
+            this.special = special;
+            this.languagesFound = languagesFound;
+            this.digitsFound = digitsFound;
+        }
+
+        /** @return длина пароля */
+        public int length() {
+            return length;
+        }
+
+        /** @return число строчных букв */
+        public long lowercase() {
+            return lowercase;
+        }
+
+        /** @return число прописных букв */
+        public long uppercase() {
+            return uppercase;
+        }
+
+        /** @return число цифр */
+        public long digits() {
+            return digits;
+        }
+
+        /** @return число специальных символов */
+        public long special() {
+            return special;
+        }
+
+        /** @return найденные языки */
+        public Set<Language> languagesFound() {
+            return languagesFound;
+        }
+
+        /** @return найденные цифры */
+        public Set<Character> digitsFound() {
+            return digitsFound;
+        }
+    }
+
+    /**
+     * Считает статистику состава пароля.
+     *
+     * @param password пароль
+     * @return статистика
+     */
+    public static Stats analyze(String password) {
+        long lower = password.chars().filter(c -> Character.isLowerCase(c)).count();
+        long upper = password.chars().filter(c -> Character.isUpperCase(c)).count();
+        long digits = password.chars().filter(c -> CharacterSets.DIGITS.indexOf(c) >= 0).count();
+        long special = password.chars().filter(c -> CharacterSets.SPECIAL.indexOf(c) >= 0).count();
+        Set<Language> languages = new HashSet<>();
+        for (Language language : Language.values()) {
+            if (password.chars().anyMatch(c -> language.containsLetter((char) c))) {
+                languages.add(language);
+            }
+        }
+        Set<Character> digitsFound = new HashSet<>();
+        for (char c : password.toCharArray()) {
+            if (CharacterSets.DIGITS.indexOf(c) >= 0) {
+                digitsFound.add(c);
+            }
+        }
+        return new Stats(password.length(), lower, upper, digits, special, languages, digitsFound);
+    }
+
+    /**
+     * Возвращает список нарушений параметров. Пустой список означает, что пароль корректен.
+     *
+     * @param config   параметры генерации
+     * @param password проверяемый пароль
+     * @return список описаний нарушений
+     */
+    public static List<String> violations(PasswordConfig config, String password) {
+        List<String> problems = new ArrayList<>();
+        Stats s = analyze(password);
+        if (s.length() != config.getLength()) {
+            problems.add("Длина " + s.length() + " вместо " + config.getLength());
+        }
+        checkLetters(config, s, problems);
+        checkSymbols(config, s, problems);
+        checkDigits(config, s, problems);
+        return problems;
+    }
+
+    /**
+     * Проверяет наличие букв выбранных языков и регистров.
+     *
+     * @param config   параметры генерации
+     * @param s        статистика пароля
+     * @param problems список, в который добавляются нарушения
+     */
+    private static void checkLetters(PasswordConfig config, Stats s, List<String> problems) {
+        config.getLanguages().stream()
+                .filter(lang -> !s.languagesFound().contains(lang))
+                .forEach(lang -> problems.add("Нет букв языка " + lang.getTitle()));
+        boolean hasLanguages = !config.getLanguages().isEmpty();
+        if (hasLanguages && config.isLowercase() && s.lowercase() == 0) {
+            problems.add("Нет строчных букв");
+        }
+        if (hasLanguages && config.isUppercase() && s.uppercase() == 0) {
+            problems.add("Нет прописных букв");
+        }
+    }
+
+    /**
+     * Проверяет специальные символы: наличие, если нужны, и отсутствие, если запрещены.
+     *
+     * @param config   параметры генерации
+     * @param s        статистика пароля
+     * @param problems список, в который добавляются нарушения
+     */
+    private static void checkSymbols(PasswordConfig config, Stats s, List<String> problems) {
+        if (config.isSpecial() && s.special() == 0) {
+            problems.add("Нет специальных символов");
+        }
+        if (!config.isSpecial() && s.special() > 0) {
+            problems.add("Найдены запрещённые специальные символы");
+        }
+    }
+
+    /**
+     * Проверяет цифры: наличие обязательных и отсутствие запрещённых.
+     *
+     * @param config   параметры генерации
+     * @param s        статистика пароля
+     * @param problems список, в который добавляются нарушения
+     */
+    private static void checkDigits(PasswordConfig config, Stats s, List<String> problems) {
+        if (config.isDigits() && s.digits() == 0) {
+            problems.add("Нет цифр");
+        }
+        config.getRequiredDigits().stream()
+                .filter(d -> !s.digitsFound().contains(d))
+                .forEach(d -> problems.add("Нет обязательной цифры " + d));
+        if (!config.isDigits() && s.digits() > 0) {
+            problems.add("Найдены запрещённые цифры");
+        }
+    }
+
+    /**
+     * Проверяет, что пароль удовлетворяет параметрам.
+     *
+     * @param config   параметры генерации
+     * @param password пароль
+     * @return {@code true}, если нарушений нет
+     */
+    public static boolean satisfies(PasswordConfig config, String password) {
+        return violations(config, password).isEmpty();
+    }
+
+    /**
+     * Оценивает энтропию пароля в битах: H = L · log2(N).
+     *
+     * @param alphabetSize размер алфавита N
+     * @param length       длина пароля L
+     * @return энтропия в битах
+     */
+    public static double entropyBits(int alphabetSize, int length) {
+        return length * (Math.log(alphabetSize) / Math.log(2));
+    }
+}
+
+
+==========================================================================================
+ФАЙЛ: src/main/java/ru/sut/passgen/core/PasswordConfig.java
+==========================================================================================
+package ru.sut.passgen.core;
+
+import java.util.Collections;
+import java.util.EnumSet;
+import java.util.Set;
+import java.util.TreeSet;
+
+/**
+ * Неизменяемый набор параметров генерации пароля.
+ * Создаётся через {@link Builder}; корректность проверяется в {@link Builder#build()}.
+ */
+public final class PasswordConfig {
+
+    /** Максимально допустимая длина пароля. */
+    public static final int MAX_LENGTH = 2_000_000;
+
+    private final int length;
+    private final Set<Language> languages;
+    private final boolean lowercase;
+    private final boolean uppercase;
+    private final boolean special;
+    private final boolean digits;
+    private final Set<Character> requiredDigits;
+
+    /**
+     * Создаёт параметры по данным построителя.
+     *
+     * @param b построитель с заданными значениями
+     */
+    private PasswordConfig(Builder b) {
+        this.length = b.length;
+        this.languages = Collections.unmodifiableSet(EnumSet.copyOf(b.languages));
+        this.lowercase = b.lowercase;
+        this.uppercase = b.uppercase;
+        this.special = b.special;
+        this.requiredDigits = Collections.unmodifiableSet(new TreeSet<>(b.requiredDigits));
+        this.digits = b.digits || !b.requiredDigits.isEmpty();
+    }
+
+    /** @return длина пароля */
+    public int getLength() {
+        return length;
+    }
+
+    /** @return используемые языки */
+    public Set<Language> getLanguages() {
+        return languages;
+    }
+
+    /** @return количество используемых языков */
+    public int getLanguageCount() {
+        return languages.size();
+    }
+
+    /** @return {@code true}, если используются строчные буквы */
+    public boolean isLowercase() {
+        return lowercase;
+    }
+
+    /** @return {@code true}, если используются прописные буквы */
+    public boolean isUppercase() {
+        return uppercase;
+    }
+
+    /** @return {@code true}, если используются специальные символы */
+    public boolean isSpecial() {
+        return special;
+    }
+
+    /** @return {@code true}, если используются цифры */
+    public boolean isDigits() {
+        return digits;
+    }
+
+    /** @return цифры, обязательные к присутствию в пароле */
+    public Set<Character> getRequiredDigits() {
+        return requiredDigits;
+    }
+
+    /**
+     * Создаёт построитель параметров.
+     *
+     * @return новый построитель
+     */
+    public static Builder builder() {
+        return new Builder();
+    }
+
+    /**
+     * Возвращает текстовое описание параметров для журнала.
+     *
+     * @return описание параметров (без паролей)
+     */
+    @Override
+    public String toString() {
+        return "PasswordConfig{length=" + length + ", languages=" + languages
+                + ", lowercase=" + lowercase + ", uppercase=" + uppercase
+                + ", special=" + special + ", digits=" + digits
+                + ", requiredDigits=" + requiredDigits + '}';
+    }
+
+    /** Построитель {@link PasswordConfig}. */
+    public static final class Builder {
+        private int length = 12;
+        private final Set<Language> languages = EnumSet.noneOf(Language.class);
+        private boolean lowercase = true;
+        private boolean uppercase = false;
+        private boolean special = false;
+        private boolean digits = false;
+        private final Set<Character> requiredDigits = new TreeSet<>();
+
+        /** Создаёт построитель со значениями по умолчанию. */
+        private Builder() {
+        }
+
+        /**
+         * Задаёт длину пароля.
+         *
+         * @param length длина в символах
+         * @return этот построитель
+         */
+        public Builder length(int length) {
+            this.length = length;
+            return this;
+        }
+
+        /**
+         * Добавляет язык.
+         *
+         * @param language язык
+         * @return этот построитель
+         */
+        public Builder language(Language language) {
+            this.languages.add(language);
+            return this;
+        }
+
+        /**
+         * Включает или выключает строчные буквы.
+         *
+         * @param value признак использования
+         * @return этот построитель
+         */
+        public Builder lowercase(boolean value) {
+            this.lowercase = value;
+            return this;
+        }
+
+        /**
+         * Включает или выключает прописные буквы.
+         *
+         * @param value признак использования
+         * @return этот построитель
+         */
+        public Builder uppercase(boolean value) {
+            this.uppercase = value;
+            return this;
+        }
+
+        /**
+         * Включает или выключает специальные символы.
+         *
+         * @param value признак использования
+         * @return этот построитель
+         */
+        public Builder special(boolean value) {
+            this.special = value;
+            return this;
+        }
+
+        /**
+         * Включает или выключает цифры.
+         *
+         * @param value признак использования
+         * @return этот построитель
+         */
+        public Builder digits(boolean value) {
+            this.digits = value;
+            return this;
+        }
+
+        /**
+         * Задаёт цифры, которые обязательно должны присутствовать в пароле.
+         * Непустой набор автоматически включает использование цифр.
+         *
+         * @param required строка из цифр, например {@code "37"}
+         * @return этот построитель
+         * @throws InvalidConfigException если в строке есть не цифры
+         */
+        public Builder requiredDigits(String required) {
+            this.requiredDigits.clear();
+            if (required == null) {
+                return this;
+            }
+            for (char c : required.toCharArray()) {
+                if (Character.isWhitespace(c) || c == ',') {
+                    continue;
+                }
+                if (CharacterSets.DIGITS.indexOf(c) < 0) {
+                    throw new InvalidConfigException("Обязательные цифры содержат недопустимый символ: '" + c + "'");
+                }
+                this.requiredDigits.add(c);
+            }
+            return this;
+        }
+
+        /**
+         * Проверяет параметры и создаёт {@link PasswordConfig}.
+         *
+         * @return готовые параметры
+         * @throws InvalidConfigException если параметры противоречивы
+         */
+        public PasswordConfig build() {
+            if (length <= 0) {
+                throw new InvalidConfigException("Длина пароля должна быть положительной");
+            }
+            if (length > MAX_LENGTH) {
+                throw new InvalidConfigException("Длина пароля не должна превышать " + MAX_LENGTH);
+            }
+            if (!languages.isEmpty() && !lowercase && !uppercase) {
+                throw new InvalidConfigException("Для выбранных языков нужно включить строчные или прописные буквы");
+            }
+            boolean hasDigits = digits || !requiredDigits.isEmpty();
+            if (languages.isEmpty() && !special && !hasDigits) {
+                throw new InvalidConfigException("Не выбран ни один набор символов");
+            }
+            PasswordConfig config = new PasswordConfig(this);
+            int mandatory = PasswordGenerator.mandatoryGroups(config).size();
+            if (length < mandatory) {
+                throw new InvalidConfigException("Длина " + length + " меньше числа обязательных групп символов ("
+                        + mandatory + ")");
+            }
+            return config;
+        }
+    }
+}
+
+
+==========================================================================================
+ФАЙЛ: src/main/java/ru/sut/passgen/core/PasswordGenerator.java
+==========================================================================================
+package ru.sut.passgen.core;
+
+import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.random.RandomGenerator;
+import java.util.stream.Collectors;
+
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
+/**
+ * Генератор случайных паролей по заданным параметрам {@link PasswordConfig}.
+ *
+ * <p>Алгоритм: сначала формируется общий алфавит, затем выбирается по одному символу из каждой
+ * обязательной группы (язык и регистр, спецсимволы, обязательные цифры), остальные позиции
+ * заполняются случайными символами алфавита, после чего массив перемешивается алгоритмом
+ * Фишера — Йетса. По умолчанию используется криптостойкий {@link SecureRandom}.</p>
+ */
+public class PasswordGenerator {
+
+    private static final Logger LOG = LogManager.getLogger(PasswordGenerator.class);
+
+    private final RandomGenerator random;
+
+    /** Создаёт генератор с криптостойким источником случайности. */
+    public PasswordGenerator() {
+        this(new SecureRandom());
+    }
+
+    /**
+     * Создаёт генератор с заданным источником случайности (удобно для тестов).
+     *
+     * @param random источник случайных чисел
+     */
+    public PasswordGenerator(RandomGenerator random) {
+        this.random = Objects.requireNonNull(random, "random");
+    }
+
+    /**
+     * Формирует список обязательных групп: из каждой группы в пароле должен быть минимум один символ.
+     *
+     * @param config параметры генерации
+     * @return список групп символов
+     */
+    public static List<char[]> mandatoryGroups(PasswordConfig config) {
+        List<char[]> groups = new ArrayList<>();
+        for (Language language : config.getLanguages()) {
+            if (config.isLowercase()) {
+                groups.add(language.lowerCase());
+            }
+            if (config.isUppercase()) {
+                groups.add(language.upperCase());
+            }
+        }
+        if (config.isSpecial()) {
+            groups.add(CharacterSets.SPECIAL.toCharArray());
+        }
+        if (!config.getRequiredDigits().isEmpty()) {
+            for (char digit : config.getRequiredDigits()) {
+                groups.add(new char[] {digit});
+            }
+        } else if (config.isDigits()) {
+            groups.add(CharacterSets.DIGITS.toCharArray());
+        }
+        return groups;
+    }
+
+    /**
+     * Строит общий алфавит (без повторов) для заданных параметров.
+     *
+     * @param config параметры генерации
+     * @return массив уникальных символов алфавита
+     */
+    public static char[] alphabet(PasswordConfig config) {
+        StringBuilder all = new StringBuilder();
+        for (char[] group : mandatoryGroups(config)) {
+            all.append(group);
+        }
+        if (config.isDigits()) {
+            all.append(CharacterSets.DIGITS);
+        }
+        String unique = all.toString().chars()
+                .distinct()
+                .mapToObj(c -> String.valueOf((char) c))
+                .collect(Collectors.joining());
+        return unique.toCharArray();
+    }
+
+    /**
+     * Генерирует пароль.
+     *
+     * @param config параметры генерации
+     * @return сгенерированный пароль
+     */
+    public String generate(PasswordConfig config) {
+        Objects.requireNonNull(config, "config");
+        List<char[]> groups = mandatoryGroups(config);
+        char[] alphabet = alphabet(config);
+        int length = config.getLength();
+
+        int[] indexes = random.ints(length, 0, alphabet.length).toArray();
+        char[] result = new char[length];
+        for (int i = 0; i < length; i++) {
+            result[i] = alphabet[indexes[i]];
+        }
+        for (int i = 0; i < groups.size(); i++) {
+            char[] group = groups.get(i);
+            result[i] = group[random.nextInt(group.length)];
+        }
+        shuffle(result);
+        LOG.debug("Сгенерирован пароль длиной {} (алфавит {} символов)", length, alphabet.length);
+        return new String(result);
+    }
+
+    /**
+     * Перемешивает массив алгоритмом Фишера — Йетса.
+     *
+     * @param data массив символов, перемешиваемый на месте
+     */
+    private void shuffle(char[] data) {
+        for (int i = data.length - 1; i > 0; i--) {
+            int j = random.nextInt(i + 1);
+            char tmp = data[i];
+            data[i] = data[j];
+            data[j] = tmp;
+        }
+    }
+}
+
+
+==========================================================================================
+ФАЙЛ: src/main/java/ru/sut/passgen/gui/PasswordApp.java
+==========================================================================================
+package ru.sut.passgen.gui;
+
+import java.util.EnumMap;
+import java.util.Map;
+
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
+import javafx.application.Application;
+import javafx.geometry.Insets;
+import javafx.scene.Scene;
+import javafx.scene.control.Alert;
+import javafx.scene.control.Button;
+import javafx.scene.control.CheckBox;
+import javafx.scene.control.Label;
+import javafx.scene.control.Spinner;
+import javafx.scene.control.TextArea;
+import javafx.scene.control.TextField;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.VBox;
+import javafx.stage.Stage;
+import ru.sut.passgen.core.InvalidConfigException;
+import ru.sut.passgen.core.Language;
+import ru.sut.passgen.core.PasswordAnalyzer;
+import ru.sut.passgen.core.PasswordConfig;
+import ru.sut.passgen.core.PasswordGenerator;
+
+/**
+ * Минимальный графический интерфейс генератора паролей на JavaFX.
+ */
+public class PasswordApp extends Application {
+
+    private static final Logger LOG = LogManager.getLogger(PasswordApp.class);
+    private static final int VIEW_LIMIT = 5_000;
+
+    private final PasswordGenerator generator = new PasswordGenerator();
+    private final Map<Language, CheckBox> languageBoxes = new EnumMap<>(Language.class);
+    private Spinner<Integer> lengthSpinner;
+    private CheckBox lowerBox;
+    private CheckBox upperBox;
+    private CheckBox digitsBox;
+    private CheckBox specialBox;
+    private TextField requiredDigitsField;
+    private TextArea resultArea;
+    private Label statusLabel;
+
+    /**
+     * Запускает JavaFX-приложение.
+     *
+     * @param args аргументы командной строки
+     */
+    public static void launchApp(String[] args) {
+        Application.launch(PasswordApp.class, args);
+    }
+
+    /**
+     * Создаёт главное окно и показывает его.
+     *
+     * @param stage основная сцена JavaFX
+     */
+    @Override
+    public void start(Stage stage) {
+        VBox root = new VBox(8);
+        root.setPadding(new Insets(12));
+        root.getChildren().addAll(createLengthRow(), createLanguageRow(), createOptionRow(),
+                createRequiredDigitsRow(), createGenerateButton(), createResultArea(), createStatusLabel());
+        stage.setTitle("Генератор паролей");
+        stage.setScene(new Scene(root, 640, 400));
+        stage.show();
+        LOG.info("Графический интерфейс открыт");
+    }
+
+    /**
+     * Создаёт строку выбора длины пароля.
+     *
+     * @return строка с полем длины
+     */
+    private HBox createLengthRow() {
+        lengthSpinner = new Spinner<>(1, PasswordConfig.MAX_LENGTH, 16);
+        lengthSpinner.setEditable(true);
+        return new HBox(8, new Label("Длина пароля:"), lengthSpinner);
+    }
+
+    /**
+     * Создаёт строку с флажками языков.
+     *
+     * @return строка с флажками языков
+     */
+    private HBox createLanguageRow() {
+        HBox row = new HBox(8, new Label("Языки:"));
+        for (Language language : Language.values()) {
+            CheckBox box = new CheckBox(language.getTitle());
+            box.setSelected(language == Language.ENGLISH);
+            languageBoxes.put(language, box);
+            row.getChildren().add(box);
+        }
+        return row;
+    }
+
+    /**
+     * Создаёт строку с флажками регистров, цифр и спецсимволов.
+     *
+     * @return строка с флажками
+     */
+    private HBox createOptionRow() {
+        lowerBox = new CheckBox("Строчные");
+        lowerBox.setSelected(true);
+        upperBox = new CheckBox("Прописные");
+        digitsBox = new CheckBox("Цифры");
+        specialBox = new CheckBox("Спецсимволы");
+        return new HBox(8, lowerBox, upperBox, digitsBox, specialBox);
+    }
+
+    /**
+     * Создаёт строку с полем обязательных цифр.
+     *
+     * @return строка с полем ввода
+     */
+    private HBox createRequiredDigitsRow() {
+        requiredDigitsField = new TextField();
+        requiredDigitsField.setPromptText("например, 37");
+        return new HBox(8, new Label("Обязательные цифры:"), requiredDigitsField);
+    }
+
+    /**
+     * Создаёт кнопку запуска генерации.
+     *
+     * @return кнопка «Сгенерировать»
+     */
+    private Button createGenerateButton() {
+        Button button = new Button("Сгенерировать");
+        button.setOnAction(e -> onGenerate());
+        return button;
+    }
+
+    /**
+     * Создаёт текстовую область для результата.
+     *
+     * @return область только для чтения
+     */
+    private TextArea createResultArea() {
+        resultArea = new TextArea();
+        resultArea.setWrapText(true);
+        resultArea.setEditable(false);
+        resultArea.setPrefRowCount(8);
+        return resultArea;
+    }
+
+    /**
+     * Создаёт строку состояния.
+     *
+     * @return метка состояния
+     */
+    private Label createStatusLabel() {
+        statusLabel = new Label("Готово к работе");
+        return statusLabel;
+    }
+
+    /** Обрабатывает нажатие кнопки: генерирует пароль и показывает результат или ошибку. */
+    private void onGenerate() {
+        try {
+            PasswordConfig config = collectConfig();
+            long start = System.nanoTime();
+            String password = generator.generate(config);
+            double millis = (System.nanoTime() - start) / 1_000_000.0;
+            showResult(config, password, millis);
+        } catch (InvalidConfigException e) {
+            LOG.warn("Некорректные параметры в GUI: {}", e.getMessage());
+            showError("Некорректные параметры", e.getMessage());
+        } catch (RuntimeException e) {
+            LOG.error("Ошибка генерации в GUI", e);
+            showError("Ошибка", "Не удалось сгенерировать пароль: " + e);
+        }
+    }
+
+    /**
+     * Собирает параметры генерации из элементов управления.
+     *
+     * @return проверенные параметры
+     * @throws InvalidConfigException если параметры некорректны
+     */
+    private PasswordConfig collectConfig() {
+        lengthSpinner.increment(0);
+        PasswordConfig.Builder builder = PasswordConfig.builder()
+                .length(lengthSpinner.getValue())
+                .lowercase(lowerBox.isSelected())
+                .uppercase(upperBox.isSelected())
+                .digits(digitsBox.isSelected())
+                .special(specialBox.isSelected())
+                .requiredDigits(requiredDigitsField.getText());
+        for (Language language : Language.values()) {
+            if (languageBoxes.get(language).isSelected()) {
+                builder.language(language);
+            }
+        }
+        return builder.build();
+    }
+
+    /**
+     * Показывает пароль и строку состояния.
+     *
+     * @param config   параметры генерации
+     * @param password созданный пароль
+     * @param millis   время генерации, мс
+     */
+    private void showResult(PasswordConfig config, String password, double millis) {
+        resultArea.setText(password.length() > VIEW_LIMIT
+                ? password.substring(0, VIEW_LIMIT) + "\n... (показаны первые " + VIEW_LIMIT + " символов)"
+                : password);
+        boolean ok = PasswordAnalyzer.satisfies(config, password);
+        statusLabel.setText(String.format("Длина: %d, время: %.2f мс, параметры соблюдены: %s",
+                password.length(), millis, ok ? "да" : "нет"));
+        LOG.info("Пароль сгенерирован через GUI: длина {}, {} мс", password.length(), millis);
+    }
+
+    /**
+     * Показывает диалог с ошибкой и пишет её в строку состояния.
+     *
+     * @param title   заголовок диалога
+     * @param message текст ошибки
+     */
+    private void showError(String title, String message) {
+        statusLabel.setText(title + ": " + message);
+        Alert alert = new Alert(Alert.AlertType.ERROR);
+        alert.setTitle(title);
+        alert.setHeaderText(title);
+        alert.setContentText(message);
+        alert.showAndWait();
+    }
+}
+
+
+==========================================================================================
+ФАЙЛ: src/test/java/ru/sut/passgen/bench/BenchmarkRunnerTest.java
+==========================================================================================
+package ru.sut.passgen.bench;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.List;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import ru.sut.passgen.core.PasswordGenerator;
+
+class BenchmarkRunnerTest {
+
+    @Test
+    @DisplayName("Число результатов равно уровни × длины")
+    void resultCount() {
+        BenchmarkRunner runner = new BenchmarkRunner(new PasswordGenerator(), 1);
+        List<BenchmarkResult> results = runner.run(List.of(1_000, 2_000));
+        assertEquals(ComplexityLevel.values().length * 2, results.size());
+        assertTrue(results.stream().allMatch(r -> r.avgMillis() >= 0 && r.minMillis() <= r.maxMillis()));
+    }
+
+    @Test
+    @DisplayName("Нулевое число повторов отклоняется")
+    void zeroRepeatsRejected() {
+        assertThrows(IllegalArgumentException.class, () -> new BenchmarkRunner(new PasswordGenerator(), 0));
+    }
+
+    @Test
+    @DisplayName("Таблица и CSV содержат все длины")
+    void formatting() {
+        BenchmarkRunner runner = new BenchmarkRunner(new PasswordGenerator(), 1);
+        List<BenchmarkResult> results = runner.run(List.of(1_000));
+        assertTrue(BenchmarkRunner.formatTable(results).contains("1000"));
+        assertTrue(BenchmarkRunner.toCsv(results).startsWith("level;length"));
+    }
+
+    @Test
+    @DisplayName("Каждый уровень сложности даёт корректную конфигурацию")
+    void levelConfigs() {
+        for (ComplexityLevel level : ComplexityLevel.values()) {
+            assertEquals(100, level.configFor(100).getLength());
+        }
+        assertEquals(3, ComplexityLevel.MAXIMUM.configFor(100).getLanguageCount());
+    }
+}
+
+
+==========================================================================================
+ФАЙЛ: src/test/java/ru/sut/passgen/cli/CommandLineAppTest.java
+==========================================================================================
+package ru.sut.passgen.cli;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+class CommandLineAppTest {
+
+    private ByteArrayOutputStream outBuffer;
+    private ByteArrayOutputStream errBuffer;
+    private CommandLineApp app;
+
+    @BeforeEach
+    void setUp() {
+        outBuffer = new ByteArrayOutputStream();
+        errBuffer = new ByteArrayOutputStream();
+        app = new CommandLineApp(new PrintStream(outBuffer, true, StandardCharsets.UTF_8),
+                new PrintStream(errBuffer, true, StandardCharsets.UTF_8));
+    }
+
+    private String out() {
+        return outBuffer.toString(StandardCharsets.UTF_8);
+    }
+
+    private String err() {
+        return errBuffer.toString(StandardCharsets.UTF_8);
+    }
+
+    @Test
+    @DisplayName("generate выводит пароль заданной длины")
+    void generatePrintsPassword() {
+        int code = app.run(new String[] {"generate", "--length", "24", "--upper", "--digits"});
+        assertEquals(CommandLineApp.EXIT_OK, code);
+        assertEquals(24, out().trim().length());
+    }
+
+    @Test
+    @DisplayName("generate --count выводит нужное число паролей")
+    void generateCount() {
+        app.run(new String[] {"generate", "--length", "10", "--count", "3"});
+        assertEquals(3, out().trim().lines().count());
+    }
+
+    @Test
+    @DisplayName("Нечисловая длина даёт код 1 и сообщение, а не падение")
+    void badLengthGivesUsageError() {
+        int code = app.run(new String[] {"generate", "--length", "abc"});
+        assertEquals(CommandLineApp.EXIT_USAGE, code);
+        assertTrue(err().contains("целым числом"));
+    }
+
+    @Test
+    @DisplayName("Отрицательная длина даёт код 1")
+    void negativeLength() {
+        assertEquals(CommandLineApp.EXIT_USAGE, app.run(new String[] {"generate", "--length", "-4"}));
+    }
+
+    @Test
+    @DisplayName("Неизвестный язык даёт код 1")
+    void unknownLanguage() {
+        assertEquals(CommandLineApp.EXIT_USAGE,
+                app.run(new String[] {"generate", "--languages", "EN,XX"}));
+    }
+
+    @Test
+    @DisplayName("Неизвестная команда даёт код 1 и справку")
+    void unknownCommand() {
+        assertEquals(CommandLineApp.EXIT_USAGE, app.run(new String[] {"foo"}));
+        assertTrue(out().contains("Команды"));
+    }
+
+    @Test
+    @DisplayName("Лишний позиционный аргумент даёт код 1")
+    void strayArgument() {
+        assertEquals(CommandLineApp.EXIT_USAGE, app.run(new String[] {"generate", "12"}));
+    }
+
+    @Test
+    @DisplayName("Недоступный путь для --out даёт код 2")
+    void ioErrorOnOutput() {
+        int code = app.run(new String[] {"generate", "--out", "/no/such/folder/pass.txt"});
+        assertEquals(CommandLineApp.EXIT_IO, code);
+    }
+
+    @Test
+    @DisplayName("Недопустимый символ в пути даёт код 1")
+    void invalidPath() {
+        int code = app.run(new String[] {"generate", "--out", "bad\0name.txt"});
+        assertEquals(CommandLineApp.EXIT_USAGE, code);
+    }
+
+    @Test
+    @DisplayName("generate --out записывает файл")
+    void writesFile() throws IOException {
+        Path file = Files.createTempFile("passgen", ".txt");
+        try {
+            int code = app.run(new String[] {"generate", "--length", "50", "--out", file.toString()});
+            assertEquals(CommandLineApp.EXIT_OK, code);
+            assertEquals(50, Files.readString(file).trim().length());
+        } finally {
+            Files.deleteIfExists(file);
+        }
+    }
+
+    @Test
+    @DisplayName("bench печатает таблицу")
+    void benchPrintsTable() {
+        int code = app.run(new String[] {"bench", "--lengths", "1000,2000", "--repeats", "1"});
+        assertEquals(CommandLineApp.EXIT_OK, code);
+        assertTrue(out().contains("2000"));
+    }
+
+    @Test
+    @DisplayName("Справка без аргументов")
+    void helpWithoutArgs() {
+        assertEquals(CommandLineApp.EXIT_OK, app.run(new String[0]));
+        assertTrue(out().contains("generate"));
+    }
+}
+
+
+==========================================================================================
+ФАЙЛ: src/test/java/ru/sut/passgen/core/PasswordAnalyzerTest.java
+==========================================================================================
+package ru.sut.passgen.core;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.List;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+class PasswordAnalyzerTest {
+
+    @Test
+    @DisplayName("Статистика состава считается верно")
+    void statsAreCorrect() {
+        PasswordAnalyzer.Stats s = PasswordAnalyzer.analyze("aB3я!7");
+        assertEquals(6, s.length());
+        assertEquals(2, s.lowercase());
+        assertEquals(1, s.uppercase());
+        assertEquals(2, s.digits());
+        assertEquals(1, s.special());
+        assertTrue(s.languagesFound().contains(Language.RUSSIAN));
+        assertTrue(s.digitsFound().contains('7'));
+    }
+
+    @Test
+    @DisplayName("Нарушения параметров обнаруживаются")
+    void violationsDetected() {
+        PasswordConfig config = PasswordConfig.builder().length(6).language(Language.ENGLISH)
+                .uppercase(true).special(true).requiredDigits("9").build();
+        List<String> problems = PasswordAnalyzer.violations(config, "abcdef");
+        assertFalse(problems.isEmpty());
+        assertFalse(PasswordAnalyzer.satisfies(config, "abcdef"));
+        assertTrue(PasswordAnalyzer.satisfies(config, "aB!9ce"));
+    }
+
+    @Test
+    @DisplayName("Энтропия считается по формуле L*log2(N)")
+    void entropyFormula() {
+        assertEquals(80.0, PasswordAnalyzer.entropyBits(256, 10), 1e-9);
+        assertEquals(10.0, PasswordAnalyzer.entropyBits(2, 10), 1e-9);
+    }
+}
+
+
+==========================================================================================
+ФАЙЛ: src/test/java/ru/sut/passgen/core/PasswordConfigTest.java
+==========================================================================================
+package ru.sut.passgen.core;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+class PasswordConfigTest {
+
+    @Test
+    @DisplayName("Корректные параметры принимаются")
+    void validConfigIsBuilt() {
+        PasswordConfig config = PasswordConfig.builder()
+                .length(20).language(Language.ENGLISH).language(Language.RUSSIAN)
+                .uppercase(true).special(true).digits(true).build();
+        assertEquals(20, config.getLength());
+        assertEquals(2, config.getLanguageCount());
+        assertTrue(config.isLowercase());
+        assertTrue(config.isUppercase());
+    }
+
+    @Test
+    @DisplayName("Нулевая и отрицательная длина отклоняются")
+    void nonPositiveLengthRejected() {
+        assertThrows(InvalidConfigException.class,
+                () -> PasswordConfig.builder().length(0).language(Language.ENGLISH).build());
+        assertThrows(InvalidConfigException.class,
+                () -> PasswordConfig.builder().length(-5).language(Language.ENGLISH).build());
+    }
+
+    @Test
+    @DisplayName("Слишком большая длина отклоняется")
+    void tooLongRejected() {
+        assertThrows(InvalidConfigException.class, () -> PasswordConfig.builder()
+                .length(PasswordConfig.MAX_LENGTH + 1).language(Language.ENGLISH).build());
+    }
+
+    @Test
+    @DisplayName("Пустой набор символов отклоняется")
+    void emptyCharsetRejected() {
+        assertThrows(InvalidConfigException.class, () -> PasswordConfig.builder().length(10).build());
+    }
+
+    @Test
+    @DisplayName("Язык без регистров отклоняется")
+    void languageWithoutCaseRejected() {
+        assertThrows(InvalidConfigException.class, () -> PasswordConfig.builder()
+                .length(10).language(Language.ENGLISH).lowercase(false).uppercase(false).build());
+    }
+
+    @Test
+    @DisplayName("Длина меньше числа обязательных групп отклоняется")
+    void lengthShorterThanGroupsRejected() {
+        assertThrows(InvalidConfigException.class, () -> PasswordConfig.builder()
+                .length(2).language(Language.ENGLISH).uppercase(true).special(true).digits(true).build());
+    }
+
+    @Test
+    @DisplayName("Не-цифры в обязательных цифрах отклоняются")
+    void badRequiredDigitsRejected() {
+        assertThrows(InvalidConfigException.class,
+                () -> PasswordConfig.builder().requiredDigits("3a7"));
+    }
+
+    @Test
+    @DisplayName("Обязательные цифры автоматически включают цифры")
+    void requiredDigitsEnableDigits() {
+        PasswordConfig config = PasswordConfig.builder().length(10).language(Language.ENGLISH)
+                .requiredDigits("3, 7").build();
+        assertTrue(config.isDigits());
+        assertEquals(2, config.getRequiredDigits().size());
+    }
+
+    @Test
+    @DisplayName("Язык разбирается по коду")
+    void languageParsing() {
+        assertEquals(Language.RUSSIAN, Language.parse("ru"));
+        assertEquals(Language.GREEK, Language.parse(" GR "));
+        assertThrows(InvalidConfigException.class, () -> Language.parse("XX"));
+        assertThrows(InvalidConfigException.class, () -> Language.parse(null));
+        assertFalse(Language.ENGLISH.containsLetter('я'));
+    }
+}
+
+
+==========================================================================================
+ФАЙЛ: src/test/java/ru/sut/passgen/core/PasswordGeneratorTest.java
+==========================================================================================
+package ru.sut.passgen.core;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.Random;
+import java.util.stream.IntStream;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+class PasswordGeneratorTest {
+
+    private final PasswordGenerator generator = new PasswordGenerator();
+
+    private PasswordConfig complexConfig(int length) {
+        return PasswordConfig.builder().length(length)
+                .language(Language.ENGLISH).language(Language.RUSSIAN).language(Language.GREEK)
+                .uppercase(true).special(true).requiredDigits("37").build();
+    }
+
+    @Test
+    @DisplayName("Длина пароля совпадает с заданной")
+    void lengthMatches() {
+        assertEquals(1, generator.generate(PasswordConfig.builder().length(1).language(Language.ENGLISH).build()).length());
+        assertEquals(64, generator.generate(complexConfig(64)).length());
+    }
+
+    @Test
+    @DisplayName("Пароль всегда содержит все обязательные группы символов")
+    void containsAllMandatoryGroups() {
+        PasswordConfig config = complexConfig(20);
+        boolean allOk = IntStream.range(0, 500)
+                .mapToObj(i -> generator.generate(config))
+                .allMatch(p -> PasswordAnalyzer.satisfies(config, p));
+        assertTrue(allOk);
+    }
+
+    @Test
+    @DisplayName("Минимально допустимая длина даёт корректный пароль")
+    void minimalLength() {
+        PasswordConfig config = PasswordConfig.builder().length(5).language(Language.ENGLISH)
+                .uppercase(true).special(true).digits(true).requiredDigits("5").build();
+        // группы: строчные, прописные, спецсимволы, цифра 5 = 4 группы
+        assertTrue(PasswordAnalyzer.satisfies(config, generator.generate(config)));
+    }
+
+    @Test
+    @DisplayName("Пароль содержит только символы разрешённого алфавита")
+    void onlyAllowedCharacters() {
+        PasswordConfig config = PasswordConfig.builder().length(500).language(Language.RUSSIAN).build();
+        String password = generator.generate(config);
+        assertTrue(password.chars().allMatch(c -> Language.RUSSIAN.containsLetter((char) c)
+                && Character.isLowerCase(c)));
+    }
+
+    @Test
+    @DisplayName("Без цифр и спецсимволов они не появляются")
+    void noForbiddenCharacters() {
+        PasswordConfig config = PasswordConfig.builder().length(300).language(Language.ENGLISH).uppercase(true).build();
+        String password = generator.generate(config);
+        assertEquals(0, PasswordAnalyzer.analyze(password).digits());
+        assertEquals(0, PasswordAnalyzer.analyze(password).special());
+    }
+
+    @Test
+    @DisplayName("Одинаковое зерно даёт одинаковый пароль")
+    void deterministicWithSeed() {
+        PasswordConfig config = complexConfig(40);
+        String first = new PasswordGenerator(new Random(42)).generate(config);
+        String second = new PasswordGenerator(new Random(42)).generate(config);
+        assertEquals(first, second);
+    }
+
+    @Test
+    @DisplayName("Два пароля подряд различаются")
+    void passwordsDiffer() {
+        PasswordConfig config = complexConfig(40);
+        assertNotEquals(generator.generate(config), generator.generate(config));
+    }
+
+    @Test
+    @DisplayName("Пароль длиной 1 миллион символов генерируется корректно")
+    void millionCharacters() {
+        PasswordConfig config = complexConfig(1_000_000);
+        String password = generator.generate(config);
+        assertEquals(1_000_000, password.length());
+        assertTrue(PasswordAnalyzer.satisfies(config, password));
+    }
+
+    @Test
+    @DisplayName("Алфавит не содержит повторов")
+    void alphabetHasNoDuplicates() {
+        char[] alphabet = PasswordGenerator.alphabet(complexConfig(30));
+        assertEquals(alphabet.length, new String(alphabet).chars().distinct().count());
+    }
+}
